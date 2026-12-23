@@ -67,7 +67,7 @@ The server exposes log files as MCP resources with URIs in the format:
 
 ## Log Files
 
-Log files are stored in the `vite-logs` directory (configurable via `VITE_LOGS_DIR` environment variable). Each VITE instance gets its own log file named `vite-{instanceId}.log`.
+Log files are stored in the `.vite-manager/logs` directory in your home folder (configurable via `VITE_LOGS_DIR` environment variable). Each VITE instance gets its own log file named `vite-{instanceId}.log`.
 
 Log files contain:
 - Startup information and configuration
@@ -136,7 +136,7 @@ use_mcp_tool vite-manager stop_vite {
 
 ## Environment Variables
 
-- `VITE_LOGS_DIR`: Directory to store log files (default: `./vite-logs`)
+- `VITE_LOGS_DIR`: Directory to store log files (default: `~/.vite-manager/logs`)
 
 ## Error Handling
 
