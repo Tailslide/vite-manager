@@ -65,10 +65,44 @@ function generateInstanceId(projectPath: string): string {
 }
 
 /**
+ * Check that a value has the form produced by generateInstanceId
+ */
+function isInstanceId(value: string): boolean {
+  return /^[A-Za-z0-9]+$/.test(value);
+}
+
+/**
  * Get log file path for an instance
  */
 function getLogFilePath(instanceId: string): string {
+  if (!isInstanceId(instanceId)) {
+    throw new Error(`Invalid instance ID: ${instanceId}`);
+  }
   return path.join(LOG_DIR, `vite-${instanceId}.log`);
+}
+
+/**
+ * Validate the optional port argument
+ */
+function parsePort(value: unknown): number | undefined {
+  if (!value) return undefined;
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid port: ${value}`);
+  }
+  return port;
+}
+
+/**
+ * Validate the optional host argument (hostname, IPv4 or IPv6 address)
+ */
+function parseHost(value: unknown): string | undefined {
+  if (!value) return undefined;
+  const host = String(value);
+  if (!/^[A-Za-z0-9:][A-Za-z0-9.:_-]*$/.test(host)) {
+    throw new Error(`Invalid host: ${host}`);
+  }
+  return host;
 }
 
 /**
@@ -130,8 +164,7 @@ server.setRequestHandler(ListResourcesRequestSchema, async () => {
  * Handler for reading log file contents
  */
 server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
-  const url = new URL(request.params.uri);
-  const instanceId = url.pathname.replace(/^\/logs\//, '');
+  const instanceId = request.params.uri.replace(/^vite:\/\/logs\//, '');
   
   const logFile = getLogFilePath(instanceId);
   
@@ -244,8 +277,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   switch (request.params.name) {
     case "start_vite": {
       const projectPath = String(request.params.arguments?.projectPath);
-      const port = request.params.arguments?.port ? Number(request.params.arguments.port) : undefined;
-      const host = request.params.arguments?.host ? String(request.params.arguments.host) : undefined;
+      const port = parsePort(request.params.arguments?.port);
+      const host = parseHost(request.params.arguments?.host);
       
       if (!projectPath) {
         throw new Error("Project path is required");
@@ -273,6 +306,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       
       // Build VITE command
       const args = ['run', 'dev'];
+      // Everything after "--" is passed to the dev script instead of npm
+      if (port || host) args.push('--');
       if (port) args.push('--port', String(port));
       if (host) args.push('--host', host);
       
@@ -280,7 +315,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const viteProcess = spawn('npm', args, {
         cwd: resolvedPath,
         stdio: ['ignore', 'pipe', 'pipe'],
-        shell: true,
+        // npm is a .cmd file on Windows, which can only be started through a shell
+        shell: process.platform === 'win32',
         detached: false,
         // On Windows, ensure child processes are killed when parent dies
         windowsHide: true
@@ -318,6 +354,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       };
       
       viteInstances.set(instanceId, instance);
+      
+      // Handle failure to launch npm
+      viteProcess.on('error', (error) => {
+        console.error(`Failed to start VITE process for project: ${resolvedPath}`, error);
+        logStream.end(`\n[${new Date().toISOString()}] Failed to start VITE process: ${error.message}\n`);
+        viteInstances.delete(instanceId);
+      });
       
       // Handle process exit
       viteProcess.on('exit', (code) => {
@@ -475,9 +518,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       
       // Try to find by path or instance ID
       let instanceId = projectPath;
-      let logFile = getLogFilePath(instanceId);
+      let logFile = isInstanceId(instanceId) ? getLogFilePath(instanceId) : undefined;
       
-      if (!fs.existsSync(logFile)) {
+      if (!logFile || !fs.existsSync(logFile)) {
         // Try to find by project path
         const resolvedPath = path.resolve(projectPath);
         instanceId = generateInstanceId(resolvedPath);
