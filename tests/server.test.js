@@ -29,21 +29,12 @@ describe('VITE Manager server', () => {
 
   const instanceId = () => Buffer.from(project).toString('base64').replace(/[/+=]/g, '');
 
-  beforeEach(async () => {
-    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vite-manager-')));
-    project = path.join(tmp, 'project');
-    logDir = path.join(tmp, 'logs');
-    fs.mkdirSync(project);
-    fs.mkdirSync(logDir);
-    // Stand-in for Vite: prints its arguments and stays up for a few seconds
-    fs.writeFileSync(path.join(project, 'dev.cjs'),
-      "console.log('ARGS ' + JSON.stringify(process.argv.slice(2))); setTimeout(() => {}, 5000);");
-    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { dev: 'node dev.cjs' } }));
-
+  const startServer = async (cwd, env) => {
     nextId = 1;
     pending = new Map();
     server = spawn(process.execPath, [path.join(__dirname, '..', 'build', 'index.js')], {
-      env: { ...process.env, VITE_LOGS_DIR: logDir },
+      cwd,
+      env,
       stdio: ['pipe', 'pipe', 'ignore'],
     });
     readline.createInterface({ input: server.stdout }).on('line', (line) => {
@@ -57,6 +48,26 @@ describe('VITE Manager server', () => {
       clientInfo: { name: 'test', version: '1.0.0' },
     });
     send({ method: 'notifications/initialized' });
+  };
+
+  const stopServer = async () => {
+    const exited = new Promise((resolve) => server.once('exit', resolve));
+    server.kill();
+    await exited;
+  };
+
+  beforeEach(async () => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vite-manager-')));
+    project = path.join(tmp, 'project');
+    logDir = path.join(tmp, 'logs');
+    fs.mkdirSync(project);
+    fs.mkdirSync(logDir);
+    // Stand-in for Vite: prints its arguments and stays up for a few seconds
+    fs.writeFileSync(path.join(project, 'dev.cjs'),
+      "console.log('ARGS ' + JSON.stringify(process.argv.slice(2))); setTimeout(() => {}, 5000);");
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { dev: 'node dev.cjs' } }));
+
+    await startServer(tmp, { ...process.env, VITE_LOGS_DIR: logDir });
   });
 
   afterEach(async () => {
@@ -65,9 +76,7 @@ describe('VITE Manager server', () => {
       await callTool('stop_vite', { projectPath: project });
       await waitFor(async () => (await callTool('get_vite_status', {})).startsWith('No VITE servers'));
     }
-    const exited = new Promise((resolve) => server.once('exit', resolve));
-    server.kill();
-    await exited;
+    await stopServer();
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
@@ -88,6 +97,22 @@ describe('VITE Manager server', () => {
     const { resources } = await request('resources/list', {});
     const { contents } = await request('resources/read', { uri: resources[0].uri });
     expect(contents[0].text).toContain('ARGS []');
+  });
+
+  it('stores logs in the home folder by default, not the working directory', async () => {
+    await stopServer();
+    const home = path.join(tmp, 'home');
+    const cwd = path.join(tmp, 'cwd');
+    fs.mkdirSync(home);
+    fs.mkdirSync(cwd);
+    const env = { ...process.env, HOME: home, USERPROFILE: home };
+    delete env.VITE_LOGS_DIR;
+    await startServer(cwd, env);
+
+    await callTool('start_vite', { projectPath: project });
+    await waitFor(async () => (await callTool('tail_logs', { projectPath: project })).includes('ARGS []'));
+    expect(fs.readdirSync(path.join(home, '.vite-manager', 'logs'))).toEqual([`vite-${instanceId()}.log`]);
+    expect(fs.readdirSync(cwd)).toEqual([]);
   });
 
   it.each(['not a host', '-x', 'a&b', 'a;b', '$a', '%a%', 'a\nb'])('rejects invalid host %j', async (host) => {

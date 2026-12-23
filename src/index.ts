@@ -24,6 +24,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { spawn, ChildProcess } from "child_process";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 
 /**
@@ -43,9 +44,10 @@ interface ViteInstance {
 const viteInstances: Map<string, ViteInstance> = new Map();
 
 /**
- * Default log directory
+ * Log directory. Defaults to the user's home folder, because MCP clients may
+ * start the server in a directory it can't write to.
  */
-const LOG_DIR = process.env.VITE_LOGS_DIR || path.join(process.cwd(), 'vite-logs');
+const LOG_DIR = process.env.VITE_LOGS_DIR || path.join(os.homedir(), '.vite-manager', 'logs');
 
 /**
  * Ensure log directory exists
